@@ -1,3 +1,4 @@
+
 name: Validation — Géométrie Pré-Spatiale
 
 on:
@@ -9,10 +10,15 @@ permissions:
   contents: read
 
 jobs:
-  tests:
-    name: Exécution de la suite de tests
+  validation:
+    name: Tests Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
 
     steps:
       - name: Récupérer le dépôt
@@ -21,7 +27,7 @@ jobs:
       - name: Installer Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: requirements.txt
 
@@ -31,6 +37,14 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pytest
 
-      - name: Exécuter tous les tests détectés
+      - name: Vérifier la syntaxe de tous les scripts Python
+        run: |
+          python -m compileall -q .
+
+      - name: Inventorier les tests détectés
+        run: |
+          python -m pytest --collect-only -q
+
+      - name: Exécuter toute la suite de tests
         run: |
           python -m pytest -q --tb=short
