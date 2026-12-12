@@ -1,1 +1,10 @@
+# Calcul scientifique
+numpy>=1.26
+scipy>=1.11
+networkx>=3.2
+
+# Cryptographie — V52
 cryptography>=42.0.0
+
+# Exécution des tests
+pytest>=8.0
