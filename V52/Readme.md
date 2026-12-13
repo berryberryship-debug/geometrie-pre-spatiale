@@ -1,14 +1,24 @@
-# MCC — Moteur de Cohérence Contextuelle (Version 52)
+MCC — Moteur de Cohérence Contextuelle (Version 52)
 
-**Version 52** — Refonte propre, publique et testée.
+Version 52 — Architecture modulaire de simulation et d'audit d'intégrité.
 
-Ce package contient un petit moteur de simulation d'états dynamiques (charge, régulation, contexte, stress) protégé par **chaînage cryptographique SHA-256** et **signatures Ed25519**.
+Ce package contient un moteur déterministe de simulation d'états dynamiques (charge, régulation, contexte et stress).
+
+Il comprend également un dispositif de traçabilité reposant sur :
+
+- le hachage SHA-256 des enregistrements ;
+- le chaînage cryptographique des journaux ;
+- les manifestes d'intégrité ;
+- les signatures numériques Ed25519.
+
+Le système permet de détecter les altérations des journaux et de vérifier la correspondance entre les fichiers archivés et leur manifeste signé.
+
+La vérification de l'authenticité dépend de la confiance accordée à la clé publique utilisée. La détection d'une suppression ou d'une troncature nécessite des contrôles complémentaires.
 
 ---
 
-## 📦 Installation
+Installation
 
-Le projet nécessite Python 3.10+ et la bibliothèque `cryptography`. 
+Le projet nécessite Python 3.10 ou une version ultérieure ainsi que la bibliothèque "cryptography".
 
-```bash
 pip install -r requirements.txt
