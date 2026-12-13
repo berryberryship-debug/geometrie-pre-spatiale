@@ -1,13 +1,24 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
 """
 Démonstration complète du MCC v52.
+
+Génère une exécution isolée, produit les journaux,
+crée et signe le manifeste, puis vérifie l'intégrité
+et la détection d'une falsification.
 """
 
 from __future__ import annotations
+
+import getpass
+import json
 import sys
+import uuid
 from pathlib import Path
 
-# Ajoute le package parent au path
+
+# Ajoute le package V52 au chemin Python.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mcc import (
@@ -21,51 +32,136 @@ from mcc import (
     verify_journal,
     full_audit,
 )
-from mcc.crypto import Manifest
 
 
-def main():
+def demander_mot_de_passe() -> bytes:
+    """Demande et confirme le mot de passe de la clé privée."""
+    mot_de_passe = getpass.getpass(
+        "Mot de passe de protection de la clé privée : "
+    )
+    confirmation = getpass.getpass(
+        "Confirmer le mot de passe : "
+    )
+
+    if not mot_de_passe:
+        raise ValueError("Le mot de passe ne peut pas être vide.")
+
+    if mot_de_passe != confirmation:
+        raise ValueError("Les mots de passe ne correspondent pas.")
+
+    return mot_de_passe.encode("utf-8")
+
+
+def creer_journal_falsifie(
+    source: Path,
+    destination: Path,
+) -> None:
+    """Modifie une donnée sans recalculer son empreinte."""
+    lignes = source.read_text(encoding="utf-8").splitlines()
+
+    if len(lignes) < 6:
+        raise RuntimeError(
+            "Journal trop court pour effectuer le test de falsification."
+        )
+
+    entree = json.loads(lignes[5])
+
+    if not isinstance(entree, dict):
+        raise RuntimeError(
+            "L'entrée sélectionnée n'est pas un objet JSON."
+        )
+
+    if "M_c" not in entree:
+        raise RuntimeError(
+            "Le champ M_c est absent de l'entrée sélectionnée."
+        )
+
+    # Modification volontaire : le hash existant est conservé.
+    entree["M_c"] = 999.0
+
+    lignes[5] = json.dumps(
+        entree,
+        ensure_ascii=False,
+    )
+
+    destination.write_text(
+        "\n".join(lignes) + "\n",
+        encoding="utf-8",
+    )
+
+
+def main() -> int:
     print("=" * 70)
     print("  MCC v52 — Démonstration complète")
     print("=" * 70)
 
-    out = Path("demo_output")
-    out.mkdir(exist_ok=True)
-
-    # 1. Génération des clés
-    print("\n[1] Génération / chargement des clés Ed25519...")
-    keypair = KeyPair.generate()
-    keypair.save(
-        private_path=out / "private_key.pem",
-        public_path=out / "public_key.pem",
+    # Répertoire indépendant pour chaque exécution.
+    out = (
+        Path("demo_output")
+        / f"run_{uuid.uuid4().hex[:12]}"
     )
-    print("    → Clés sauvegardées dans demo_output/")
+    out.mkdir(parents=True, exist_ok=False)
 
-    # 2. Simulation du moteur
+    print(f"\nRépertoire de cette exécution : {out}")
+
+    # 1. Génération des clés.
+    print("\n[1] Génération des clés Ed25519...")
+
+    password = demander_mot_de_passe()
+    keypair = KeyPair.generate()
+
+    private_path = out / "private_key.pem"
+    public_path = out / "public_key.pem"
+
+    keypair.save(
+        private_path=private_path,
+        public_path=public_path,
+        password=password,
+    )
+
+    del password
+
+    print("    Clés sauvegardées.")
+    print("    La clé privée est protégée par mot de passe.")
+
+    # 2. Simulation.
     print("\n[2] Simulation du moteur MCC (20 pas)...")
+
     engine = MCCEngine()
     history = engine.run(n_steps=20)
-    print(f"    → {len(history)} états générés")
-    print(f"    → État final : C={history[-1].C:.4f}  sigma={history[-1].sigma:.4f}")
 
-    # 3. Journaux
+    if len(history) != 20:
+        raise RuntimeError(
+            f"Nombre d'états incorrect : {len(history)} au lieu de 20."
+        )
+
+    print(f"    États générés : {len(history)}")
+    print(
+        f"    État final : "
+        f"C={history[-1].C:.4f} "
+        f"sigma={history[-1].sigma:.4f}"
+    )
+
+    # 3. Journaux.
     print("\n[3] Écriture des journaux...")
+
     path_avec = out / "journal_avec_memoire.jsonl"
     path_sans = out / "journal_sans_memoire.jsonl"
 
-    with JournalMCC(path_avec, with_memory=True) as j:
+    with JournalMCC(path_avec, with_memory=True) as journal:
         for state in history:
-            j.log(state.to_dict())
+            journal.log(state.to_dict())
 
-    with JournalMCC(path_sans, with_memory=False) as j:
+    with JournalMCC(path_sans, with_memory=False) as journal:
         for state in history:
-            j.log(state.to_dict())
+            journal.log(state.to_dict())
 
-    print(f"    → {path_avec.name}")
-    print(f"    → {path_sans.name}")
+    print(f"    {path_avec.name}")
+    print(f"    {path_sans.name}")
 
-    # 4. Manifeste + signature
+    # 4. Manifeste et signature.
     print("\n[4] Création et signature du manifeste...")
+
     manifest = create_manifest(
         name="MCC_V52_DEMO",
         journals={
@@ -74,55 +170,124 @@ def main():
         },
         protocol_steps=20,
     )
-    manifest.save(out / "manifest.json")
+
+    manifest_path = out / "manifest.json"
+    signature_path = out / "manifest.sig"
+
+    manifest.save(manifest_path)
 
     signature = sign_manifest(manifest, keypair)
-    save_signature(signature, out / "manifest.sig")
-    print("    → manifest.json + manifest.sig créés")
+    save_signature(signature, signature_path)
 
-    # 5. Vérification nominale
+    print("    Manifeste créé.")
+    print("    Signature Ed25519 enregistrée.")
+
+    # 5. Vérification nominale.
     print("\n[5] Vérification nominale...")
-    ok_avec, err_avec = verify_journal(path_avec, with_memory=True, expected_lines=20)
-    ok_sans, err_sans = verify_journal(path_sans, with_memory=False, expected_lines=20)
-    sig_ok = verify_manifest(manifest, signature, keypair)
 
-    print(f"    Journal avec mémoire : {'OK' if ok_avec else 'ÉCHEC'}")
-    print(f"    Journal sans mémoire : {'OK' if ok_sans else 'ÉCHEC'}")
-    print(f"    Signature Ed25519    : {'OK' if sig_ok else 'ÉCHEC'}")
+    ok_avec, err_avec = verify_journal(
+        path_avec,
+        with_memory=True,
+        expected_lines=20,
+    )
 
-    # 6. Test de falsification
+    ok_sans, err_sans = verify_journal(
+        path_sans,
+        with_memory=False,
+        expected_lines=20,
+    )
+
+    sig_ok = verify_manifest(
+        manifest,
+        signature,
+        keypair,
+    )
+
+    print(
+        f"    Journal avec mémoire : "
+        f"{'OK' if ok_avec else 'ÉCHEC'}"
+    )
+    print(
+        f"    Journal sans mémoire : "
+        f"{'OK' if ok_sans else 'ÉCHEC'}"
+    )
+    print(
+        f"    Signature Ed25519    : "
+        f"{'OK' if sig_ok else 'ÉCHEC'}"
+    )
+
+    if err_avec:
+        for erreur in err_avec:
+            print(f"      - {erreur}")
+
+    if err_sans:
+        for erreur in err_sans:
+            print(f"      - {erreur}")
+
+    # 6. Test de falsification.
     print("\n[6] Test de détection de falsification...")
-    import re
-    lines = path_avec.read_text().splitlines()
-    falsified = re.sub(r'"M_c": [0-9.]+', '"M_c": 999.0', lines[5])
-    lines[5] = falsified
+
     path_falsifie = out / "journal_falsifie.jsonl"
-    path_falsifie.write_text("\n".join(lines) + "\n")
 
-    ok_f, err_f = verify_journal(path_falsifie, with_memory=True)
-    print(f"    Falsification détectée : {'OUI' if not ok_f else 'NON (!)'}")
-    if err_f:
-        print(f"    → {err_f[0]}")
+    creer_journal_falsifie(
+        path_avec,
+        path_falsifie,
+    )
 
-    # 7. Audit complet
+    ok_f, err_f = verify_journal(
+        path_falsifie,
+        with_memory=True,
+        expected_lines=20,
+    )
+
+    falsification_detectee = not ok_f
+
+    print(
+        f"    Falsification détectée : "
+        f"{'OUI' if falsification_detectee else 'NON'}"
+    )
+
+    for erreur in err_f:
+        print(f"      - {erreur}")
+
+    # 7. Audit complet.
     print("\n[7] Audit complet...")
+
     report = full_audit(
         journal_paths={
             "avec_memoire": path_avec,
             "sans_memoire": path_sans,
         },
-        manifest_path=out / "manifest.json",
-        signature_path=out / "manifest.sig",
-        public_key_path=out / "public_key.pem",
+        manifest_path=manifest_path,
+        signature_path=signature_path,
+        public_key_path=public_path,
         expected_lines=20,
     )
+
     print(report.summary())
 
     print("\n" + "=" * 70)
-    print("  Fichiers générés dans ./demo_output/")
-    print("  (la clé privée est locale — ne jamais la publier)")
+    print("  Fin de la démonstration MCC v52")
+    print(f"  Résultats : {out}")
+    print("  La clé privée ne doit jamais être publiée.")
     print("=" * 70)
+
+    # Échec global si une vérification nominale échoue.
+    if not ok_avec or not ok_sans or not sig_ok:
+        print("\nÉCHEC : une vérification nominale a échoué.")
+        return 1
+
+    if not falsification_detectee:
+        print("\nÉCHEC : la falsification n'a pas été détectée.")
+        return 1
+
+    if not report.success:
+        print("\nÉCHEC : l'audit complet n'est pas valide.")
+        return 1
+
+    print("\nSUCCÈS : tous les contrôles ont été satisfaits.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
