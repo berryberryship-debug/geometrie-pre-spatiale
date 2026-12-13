@@ -1,4 +1,4 @@
-MCC — Moteur de Cohérence Contextuelle (Version 52)
+## MCC — Moteur de Cohérence Contextuelle (Version 52)
 
 Version 52 — Architecture modulaire de simulation et d'audit d'intégrité.
 
